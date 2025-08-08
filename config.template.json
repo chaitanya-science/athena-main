@@ -1,0 +1,49 @@
+{
+  "audio": {
+    "sampleRate": 16000,
+    "channels": 1,
+    "bitDepth": 16,
+    "bufferSize": 1024,
+    "wakeWordSensitivity": 0.5,
+    "noiseReductionEnabled": true,
+    "porcupine": {
+      "accessKey": "YOUR_PORCUPINE_ACCESS_KEY_HERE",
+      "keyword": "athena",
+      "sensitivity": 0.5
+    }
+  },
+  "ai": {
+    "openai": {
+      "apiKey": "YOUR_OPENAI_API_KEY_HERE",
+      "model": "gpt-4o-mini",
+      "maxTokens": 150,
+      "temperature": 0.7,
+      "baseUrl": "https://api.openai.com/v1",
+      "timeout": 10000,
+      "empathyLevel": "high",
+      "emotionalAdaptation": true
+    },
+    "speechServices": {
+      "provider": "google",
+      "apiKey": "YOUR_GOOGLE_SPEECH_API_KEY_HERE",
+      "region": "us-central1",
+      "language": "en-US",
+      "voice": "en-US-Neural2-C",
+      "projectId": "YOUR_GOOGLE_PROJECT_ID_HERE"
+    }
+  },
+  "privacy": {
+    "dataRetentionDays": 30,
+    "autoDeleteAudio": true,
+    "encryptionEnabled": true,
+    "allowMemoryStorage": true,
+    "allowConversationHistory": true
+  },
+  "system": {
+    "responseTimeoutMs": 5000,
+    "maxConversationLength": 50,
+    "healthCheckIntervalMs": 30000,
+    "autoUpdateEnabled": true,
+    "logLevel": "info"
+  }
+}

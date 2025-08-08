@@ -1,0 +1,49 @@
+{
+  "audio": {
+    "sampleRate": 16000,
+    "channels": 1,
+    "bitDepth": 16,
+    "bufferSize": 1024,
+    "wakeWordSensitivity": 0.5,
+    "noiseReductionEnabled": true,
+    "porcupine": {
+      "accessKey": "Y0ru/Tmet+GEj6PbetH8hP7N7TkebpZYeTwncRv7adMDdid2VX0fKRw==_HERE",
+      "keyword": "athena",
+      "sensitivity": 0.5
+    }
+  },
+  "ai": {
+    "openai": {
+      "apiKey": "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",
+      "model": "gpt-4o-mini",
+      "maxTokens": 200,
+      "temperature": 0.65,
+      "baseUrl": "https://api.openai.com/v1",
+      "timeout": 8000,
+      "empathyLevel": "very_high",
+      "emotionalAdaptation": true
+    },
+    "speechServices": {
+      "provider": "google",
+      "apiKey": "./cloudkey.json",
+      "region": "us-central1",
+      "language": "en-US",
+      "voice": "en-US-Neural2-F",
+      "projectId": "wro-ai"
+    }
+  },
+  "privacy": {
+    "dataRetentionDays": 30,
+    "autoDeleteAudio": true,
+    "encryptionEnabled": true,
+    "allowMemoryStorage": true,
+    "allowConversationHistory": true
+  },
+  "system": {
+    "responseTimeoutMs": 5000,
+    "maxConversationLength": 50,
+    "healthCheckIntervalMs": 30000,
+    "autoUpdateEnabled": true,
+    "logLevel": "info"
+  }
+}

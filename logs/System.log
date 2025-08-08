@@ -1,0 +1,18 @@
+{"timestamp":"2025-08-07T08:10:22.097Z","level":"INFO","component":"System","message":"Logger initialized successfully"}
+{"timestamp":"2025-08-07T08:10:22.098Z","level":"INFO","component":"System","message":"Initializing optimized system components..."}
+{"timestamp":"2025-08-07T08:10:22.098Z","level":"INFO","component":"System","message":"AI Wellness Companion starting up..."}
+{"timestamp":"2025-08-07T08:10:22.098Z","level":"INFO","component":"System","message":"Audio services initialized (optimized)"}
+{"timestamp":"2025-08-07T08:10:22.098Z","level":"INFO","component":"System","message":"Memory services initialized (optimized with pooling)"}
+{"timestamp":"2025-08-07T08:10:22.099Z","level":"INFO","component":"System","message":"Conversation services initialized (optimized pipeline)"}
+{"timestamp":"2025-08-07T08:10:22.098Z","level":"INFO","component":"System","message":"Crisis detection services initialized (optimized)"}
+{"timestamp":"2025-08-07T08:10:22.099Z","level":"INFO","component":"System","message":"Monitoring services initialized"}
+{"timestamp":"2025-08-07T08:10:22.099Z","level":"INFO","component":"System","message":"All components initialized successfully","metadata":{"initializationTime":1,"targetTime":30000}}
+{"timestamp":"2025-08-07T08:10:22.099Z","level":"INFO","component":"System","message":"Starting optimized services..."}
+{"timestamp":"2025-08-07T08:10:22.099Z","level":"INFO","component":"System","message":"Conversation services started (parallel processing enabled)"}
+{"timestamp":"2025-08-07T08:10:22.099Z","level":"INFO","component":"System","message":"Audio services started (wake word detection optimized)"}
+{"timestamp":"2025-08-07T08:10:22.099Z","level":"INFO","component":"System","message":"Monitoring services started"}
+{"timestamp":"2025-08-07T08:10:22.099Z","level":"INFO","component":"System","message":"All services started successfully","metadata":{"serviceStartTime":0}}
+{"timestamp":"2025-08-07T08:10:22.099Z","level":"INFO","component":"System","message":"AI Wellness Companion is ready (OPTIMIZED VERSION)..."}
+{"timestamp":"2025-08-07T08:10:22.099Z","level":"INFO","component":"System","message":"Startup completed successfully"}
+{"timestamp":"2025-08-07T08:10:26.495Z","level":"INFO","component":"System","message":"Received SIGTERM, shutting down gracefully..."}
+{"timestamp":"2025-08-07T08:10:26.495Z","level":"INFO","component":"System","message":"Stopping services..."}

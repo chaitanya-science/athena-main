@@ -1,0 +1,587 @@
+// Google Text-to-Speech Service Implementation
+
+import { 
+  TextToSpeechService, 
+  TTSOptions, 
+  VoiceOption, 
+  EmotionalVoiceMapping, 
+  TTSConfig,
+  TTSErrorCode,
+  EmphasisLevel,
+  AudioPlaybackOptions
+} from './tts-interfaces';
+import { EmotionalState } from '../types';
+import { AudioContext, AudioBuffer } from './web-audio-types';
+import { createSecureFetch } from '../security/tls-manager';
+import { performanceManager } from '../performance/performance-manager';
+
+export class GoogleTextToSpeechService implements TextToSpeechService {
+  private config: TTSConfig;
+  private audioContext: AudioContext | null = null;
+  private isInitialized: boolean = false;
+  private secureFetch: typeof fetch;
+
+  constructor(config: TTSConfig) {
+    this.config = config;
+    // Initialize secure fetch with TLS 1.3 enforcement
+    this.secureFetch = createSecureFetch();
+    
+    // Initialize AudioContext only in browser environment or test environment
+    if (typeof globalThis !== 'undefined' && ('AudioContext' in globalThis || process.env.NODE_ENV === 'test')) {
+      try {
+        this.audioContext = new ((globalThis as any).AudioContext || (globalThis as any).webkitAudioContext)();
+      } catch (error) {
+        // In test environment, AudioContext might not be available, that's ok
+        if (process.env.NODE_ENV !== 'test') {
+          throw error;
+        }
+      }
+    }
+  }
+
+  async initialize(): Promise<void> {
+    if (this.isInitialized) return;
+    
+    try {
+      // Resume audio context if suspended
+      if (this.audioContext && this.audioContext.state === 'suspended') {
+        await this.audioContext.resume();
+      }
+      this.isInitialized = true;
+    } catch (error) {
+      throw new TTSError(
+        `Failed to initialize TTS service: ${error}`,
+        TTSErrorCode.CONFIGURATION_ERROR,
+        false
+      );
+    }
+  }
+
+  async synthesizeSpeech(text: string, options?: TTSOptions): Promise<AudioBuffer> {
+    await this.initialize();
+    
+    if (!this.audioContext) {
+      throw new TTSError('AudioContext not available', TTSErrorCode.CONFIGURATION_ERROR, false);
+    }
+    
+    const startTime = Date.now();
+    
+    // Check cache first
+    const voiceSettings = JSON.stringify(options || {});
+    const cachedAudio = performanceManager.getCachedAudio(text, voiceSettings);
+    
+    if (cachedAudio) {
+      const audioBuffer = await this.audioContext.decodeAudioData(cachedAudio.slice(0));
+      performanceManager.recordMetrics({
+        textToSpeechLatency: Date.now() - startTime
+      });
+      return audioBuffer;
+    }
+    
+    const ssml = this.generateSSML(text, options);
+    
+    try {
+      const response = await this.callGoogleTTS(ssml, options);
+      const audioBuffer = await this.audioContext.decodeAudioData(response);
+      
+      // Cache the audio for future use
+      performanceManager.cacheAudio(text, voiceSettings, response);
+      
+      // Record performance metrics
+      performanceManager.recordMetrics({
+        textToSpeechLatency: Date.now() - startTime
+      });
+      
+      return audioBuffer;
+    } catch (error) {
+      throw this.handleTTSError(error);
+    }
+  }
+
+  async synthesizeSpeechWithEmotion(
+    text: string, 
+    emotionalState: EmotionalState, 
+    options?: TTSOptions
+  ): Promise<AudioBuffer> {
+    const emotionalOptions = this.adaptOptionsForEmotion(emotionalState, options);
+    
+    // Apply emotional context to text for human-like adaptation
+    const emotionallyAdaptedText = this.applyEmotionalContext(text, emotionalState);
+    
+    return this.synthesizeSpeech(emotionallyAdaptedText, emotionalOptions);
+  }
+
+  async playAudio(audioBuffer: AudioBuffer, playbackOptions?: AudioPlaybackOptions): Promise<void> {
+    if (!this.audioContext) {
+      throw new TTSError('AudioContext not available', TTSErrorCode.CONFIGURATION_ERROR, false);
+    }
+
+    return new Promise((resolve, reject) => {
+      try {
+        const source = this.audioContext!.createBufferSource();
+        const gainNode = this.audioContext!.createGain();
+        
+        source.buffer = audioBuffer;
+        source.connect(gainNode);
+        gainNode.connect(this.audioContext!.destination);
+        
+        // Set volume
+        const volume = playbackOptions?.volume ?? 1.0;
+        gainNode.gain.setValueAtTime(volume, this.audioContext!.currentTime);
+        
+        // Handle fade effects
+        if (playbackOptions?.fadeIn) {
+          gainNode.gain.setValueAtTime(0, this.audioContext!.currentTime);
+          gainNode.gain.linearRampToValueAtTime(
+            volume, 
+            this.audioContext!.currentTime + playbackOptions.fadeIn / 1000
+          );
+        }
+        
+        if (playbackOptions?.fadeOut) {
+          const fadeStartTime = this.audioContext!.currentTime + audioBuffer.duration - (playbackOptions.fadeOut / 1000);
+          gainNode.gain.setValueAtTime(volume, fadeStartTime);
+          gainNode.gain.linearRampToValueAtTime(0, this.audioContext!.currentTime + audioBuffer.duration);
+        }
+        
+        source.onended = () => resolve();
+        source.onerror = (error: any) => reject(new TTSError(
+          `Audio playback failed: ${error}`,
+          TTSErrorCode.AUDIO_ERROR,
+          true
+        ));
+        
+        source.start();
+      } catch (error) {
+        reject(this.handleTTSError(error));
+      }
+    });
+  }
+
+  async speakText(text: string, options?: TTSOptions): Promise<void> {
+    const audioBuffer = await this.synthesizeSpeech(text, options);
+    await this.playAudio(audioBuffer);
+  }
+
+  async speakWithEmotion(
+    text: string, 
+    emotionalState: EmotionalState, 
+    options?: TTSOptions
+  ): Promise<void> {
+    const audioBuffer = await this.synthesizeSpeechWithEmotion(text, emotionalState, options);
+    await this.playAudio(audioBuffer);
+  }
+
+  async handleTechnicalDelay(delayReason: string): Promise<void> {
+    const delayMessages = this.config.technicalDelayMessages;
+    const randomMessage = delayMessages[Math.floor(Math.random() * delayMessages.length)];
+    const contextualMessage = `${randomMessage} ${this.getDelayExplanation(delayReason)}`;
+    
+    // Use a calm, reassuring tone for technical delays
+    const calmEmotionalState: EmotionalState = {
+      valence: 0.3, // slightly positive
+      arousal: 0.2, // very calm
+      dominant_emotion: 'reassuring',
+      confidence: 0.9
+    };
+    
+    await this.speakWithEmotion(contextualMessage, calmEmotionalState);
+  }
+
+  async isAvailable(): Promise<boolean> {
+    try {
+      await this.initialize();
+      return this.config.apiKey !== undefined && this.config.apiKey.length > 0;
+    } catch {
+      return false;
+    }
+  }
+
+  async getVoiceOptions(): Promise<VoiceOption[]> {
+    // Return soft female Google Cloud TTS neural voices optimized for Athena
+    return [
+      {
+        id: 'en-US-Neural2-F',
+        name: 'Neural2-F (Female - Athena Default)',
+        language: 'en-US',
+        gender: 'female',
+        style: 'calm, warm, therapeutic',
+        isNeural: true
+      },
+      {
+        id: 'en-US-Neural2-H',
+        name: 'Neural2-H (Female - Gentle)',
+        language: 'en-US',
+        gender: 'female',
+        style: 'gentle, soothing',
+        isNeural: true
+      },
+      {
+        id: 'en-US-Neural2-C',
+        name: 'Neural2-C (Female - Empathetic)',
+        language: 'en-US',
+        gender: 'female',
+        style: 'empathetic, caring',
+        isNeural: true
+      },
+      {
+        id: 'en-US-Wavenet-F',
+        name: 'Wavenet-F (Female - Soft)',
+        language: 'en-US',
+        gender: 'female',
+        style: 'soft, maternal',
+        isNeural: false
+      },
+      {
+        id: 'en-US-Wavenet-G',
+        name: 'Wavenet-G (Female - Warm)',
+        language: 'en-US',
+        gender: 'female',
+        style: 'warm, friendly',
+        isNeural: false
+      }
+    ];
+  }
+
+  private generateSSML(text: string, options?: TTSOptions): string {
+    const voice = options?.voice || this.config.defaultVoice;
+    const speed = options?.speed || 0.95;
+    const pitch = options?.pitch || 0.9;
+    
+    // Apply advanced human-like processing
+    const humanizedText = this.makeTextHumanLike(text);
+    
+    let ssml = `<speak>`;
+    ssml += `<voice name="${voice}">`;
+    
+    // Use conversational style with natural breathing
+    ssml += `<prosody rate="${this.formatSpeed(speed)}" pitch="${this.formatPitch(pitch)}" volume="soft">`;
+    ssml += humanizedText;
+    ssml += `</prosody></voice></speak>`;
+    
+    return ssml;
+  }
+
+  private makeTextHumanLike(text: string): string {
+    let processedText = text;
+    
+    // 1. Add thoughtful pauses before important statements
+    processedText = processedText.replace(
+      /(I understand|I can hear|I want you to know|Let me|What I'm hearing|It sounds like)/gi,
+      '<break time="400ms"/>$1'
+    );
+    
+    // 2. Add gentle pauses after empathetic phrases
+    processedText = processedText.replace(
+      /(that's really difficult|I'm here with you|you're not alone|that must be hard)/gi,
+      '$1<break time="600ms"/>'
+    );
+    
+    // 3. Add natural breathing before questions
+    processedText = processedText.replace(
+      /(Would you like|How does that feel|What would help|Can you tell me)/gi,
+      '<break time="300ms"/>$1'
+    );
+    
+    // 4. Emphasize key emotional words with slower pace and lower pitch
+    processedText = processedText.replace(
+      /(anxious|worried|scared|sad|lonely|overwhelmed|stressed|difficult|pain|hurt)/gi,
+      '<prosody rate="85%" pitch="-1st">$1</prosody>'
+    );
+    
+    // 5. Warm emphasis on positive/supportive words
+    processedText = processedText.replace(
+      /(safe|supported|strong|capable|brave|proud|healing|better|hope|peace)/gi,
+      '<prosody rate="90%" pitch="+0.5st" volume="medium"><emphasis level="moderate">$1</emphasis></prosody>'
+    );
+    
+    // 6. Softer tone for sensitive topics
+    processedText = processedText.replace(
+      /(death|dying|suicide|depression|trauma|abuse|loss|grief)/gi,
+      '<prosody rate="80%" pitch="-2st" volume="soft">$1</prosody>'
+    );
+    
+    // 7. Natural sentence flow with varied pauses
+    processedText = processedText.replace(/\. /g, '.<break time="500ms"/> ');
+    processedText = processedText.replace(/, /g, ',<break time="200ms"/> ');
+    processedText = processedText.replace(/\? /g, '?<break time="400ms"/> ');
+    processedText = processedText.replace(/! /g, '!<break time="300ms"/> ');
+    
+    // 8. Add hesitation markers for more natural speech
+    processedText = processedText.replace(
+      /(Well,|So,|You know,|I think|Perhaps|Maybe)/gi,
+      '$1<break time="250ms"/>'
+    );
+    
+    // 9. Breathing space around "and" for natural flow
+    processedText = processedText.replace(/ and /gi, '<break time="150ms"/> and<break time="150ms"/> ');
+    
+    // 10. Special handling for Athena's introductions
+    processedText = processedText.replace(
+      /Hello, I'm Athena/gi,
+      '<prosody rate="90%" pitch="-0.5st">Hello,<break time="400ms"/> I\'m <emphasis level="moderate">Athena</emphasis></prosody>'
+    );
+    
+    // 11. Gentle tone for session endings
+    processedText = processedText.replace(
+      /(goodbye|take care|I'll be here|sleep now)/gi,
+      '<prosody rate="85%" pitch="-1st" volume="soft">$1</prosody>'
+    );
+    
+    // 12. Add natural paragraph breaks for longer responses
+    processedText = processedText.replace(/\n\n/g, '<break time="800ms"/>');
+    processedText = processedText.replace(/\n/g, '<break time="400ms"/>');
+    
+    return processedText;
+  }
+
+  private addNaturalPauses(text: string): string {
+    // This function is now replaced by makeTextHumanLike for more advanced processing
+    // Keeping for backwards compatibility but using simpler processing
+    const { naturalPauses } = this.config;
+    
+    return text
+      .replace(/\./g, `.<break time="${naturalPauses.period}ms"/>`)
+      .replace(/,/g, `,<break time="${naturalPauses.comma}ms"/>`)
+      .replace(/\n\n/g, `<break time="${naturalPauses.paragraph}ms"/>`)
+      .replace(/\n/g, `<break time="${naturalPauses.sentence}ms"/>`);
+  }
+
+  private adaptOptionsForEmotion(
+    emotionalState: EmotionalState, 
+    baseOptions?: TTSOptions
+  ): TTSOptions {
+    const mapping = this.findEmotionalMapping(emotionalState);
+    
+    return {
+      ...baseOptions,
+      speed: (baseOptions?.speed || 1.0) * mapping.speedModifier,
+      pitch: (baseOptions?.pitch || 1.0) * mapping.pitchModifier,
+      pauseDuration: (baseOptions?.pauseDuration || 0) + mapping.pauseModifier,
+      voice: this.selectVoiceForEmotion(emotionalState, baseOptions?.voice)
+    };
+  }
+
+  // Enhanced emotional speech synthesis with context-aware prosody
+  private applyEmotionalContext(text: string, emotionalState: EmotionalState): string {
+    let adaptedText = text;
+    
+    // Apply emotional tone adjustments based on user's state
+    if (emotionalState.valence < -0.5) {
+      // User is very negative - use extra gentle, supportive tone
+      adaptedText = this.addGentleTone(adaptedText);
+    } else if (emotionalState.valence > 0.5) {
+      // User is positive - match with warm, encouraging tone
+      adaptedText = this.addWarmTone(adaptedText);
+    }
+    
+    if (emotionalState.arousal > 0.7) {
+      // User is highly aroused/agitated - use calming prosody
+      adaptedText = this.addCalmingTone(adaptedText);
+    } else if (emotionalState.arousal < 0.3) {
+      // User is low energy - use gentle encouragement
+      adaptedText = this.addEncouragingTone(adaptedText);
+    }
+    
+    return adaptedText;
+  }
+
+  private addGentleTone(text: string): string {
+    // Wrap entire response in extra gentle prosody for sensitive moments
+    return `<prosody rate="85%" pitch="-1.5st" volume="soft"><break time="200ms"/>${text}</prosody>`;
+  }
+
+  private addWarmTone(text: string): string {
+    // Add warmth and slight energy to positive interactions
+    return `<prosody rate="95%" pitch="+0.5st" volume="medium">${text}</prosody>`;
+  }
+
+  private addCalmingTone(text: string): string {
+    // Extra slow and low for calming effect with breathing space
+    return `<prosody rate="80%" pitch="-2st" volume="soft"><break time="300ms"/>${text}<break time="400ms"/></prosody>`;
+  }
+
+  private addEncouragingTone(text: string): string {
+    // Gentle encouragement with slight emphasis and warmth
+    return `<prosody rate="90%" pitch="+0.5st"><emphasis level="moderate">${text}</emphasis></prosody>`;
+  }
+
+  private findEmotionalMapping(emotionalState: EmotionalState): EmotionalVoiceMapping {
+    // Find the closest emotional mapping based on valence and arousal
+    let closestMapping = this.config.emotionalMappings[0];
+    let minDistance = Infinity;
+    
+    for (const mapping of this.config.emotionalMappings) {
+      const distance = Math.sqrt(
+        Math.pow(mapping.valence - emotionalState.valence, 2) +
+        Math.pow(mapping.arousal - emotionalState.arousal, 2)
+      );
+      
+      if (distance < minDistance) {
+        minDistance = distance;
+        closestMapping = mapping;
+      }
+    }
+    
+    return closestMapping;
+  }
+
+  private selectVoiceForEmotion(emotionalState: EmotionalState, preferredVoice?: string): string {
+    if (preferredVoice) return preferredVoice;
+    
+    // Select soft female voices based on emotional state for Athena
+    if (emotionalState.valence > 0.5 && emotionalState.arousal > 0.5) {
+      return 'en-US-Neural2-H'; // Gentle voice for positive energy
+    } else if (emotionalState.valence < -0.3) {
+      return 'en-US-Neural2-C'; // Empathetic voice for negative emotions
+    } else if (emotionalState.arousal < 0.3) {
+      return 'en-US-Neural2-F'; // Calm, therapeutic voice for low arousal
+    } else {
+      return 'en-US-Wavenet-F'; // Soft, maternal voice as fallback
+    }
+  }
+
+  private formatSpeed(speed: number): string {
+    // Google TTS accepts speed as percentage or multiplier
+    if (speed === 1.0) return 'medium';
+    if (speed < 0.7) return 'x-slow';
+    if (speed < 0.9) return 'slow';
+    if (speed > 1.3) return 'x-fast';
+    if (speed > 1.1) return 'fast';
+    return 'medium';
+  }
+
+  private formatPitch(pitch: number): string {
+    // Google TTS accepts pitch in Hz or relative values
+    const percentage = Math.round((pitch - 1.0) * 100);
+    if (percentage === 0) return 'medium';
+    return percentage >= 0 ? `+${percentage}%` : `${percentage}%`;
+  }
+
+  private getDelayExplanation(delayReason: string): string {
+    const explanations: Record<string, string> = {
+      'network': 'I\'m having a bit of trouble with my connection, but I\'m working on it.',
+      'api': 'I\'m processing your request - just give me a moment.',
+      'processing': 'I\'m thinking about the best way to respond to you.',
+      'audio': 'I\'m preparing my voice for you.',
+      'default': 'Please bear with me for just a moment.'
+    };
+    
+    return explanations[delayReason] || explanations['default'];
+  }
+
+  private async callGoogleTTS(ssml: string, options?: TTSOptions): Promise<ArrayBuffer> {
+    const endpoint = 'https://texttospeech.googleapis.com/v1/text:synthesize';
+    
+    // Configure soft, therapeutic voice settings for Athena
+    const requestBody = {
+      input: {
+        ssml: ssml
+      },
+      voice: {
+        languageCode: this.config.defaultLanguage,
+        name: options?.voice || this.config.defaultVoice,
+        ssmlGender: this.getGenderFromVoice(options?.voice || this.config.defaultVoice)
+      },
+      audioConfig: {
+        audioEncoding: 'MP3',
+        speakingRate: options?.speed || 0.95, // Slightly slower for calm, therapeutic feel
+        pitch: options?.pitch ? (options.pitch - 1.0) * 20 : -2.0, // Slightly lower pitch for warmth
+        volumeGainDb: options?.volume ? 20 * Math.log10(options.volume) : -2.0, // Slightly softer volume
+        effectsProfileId: ['telephony-class-application'], // Optimize for voice applications
+        sampleRateHertz: 24000 // Higher quality audio
+      }
+    };
+
+    const response = await this.secureFetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${this.config.apiKey}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(requestBody)
+    });
+
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => ({})) as any;
+      throw new Error(`Google TTS API error: ${response.status} ${response.statusText} - ${errorData.error?.message || 'Unknown error'}`);
+    }
+
+    const data = await response.json() as any;
+    
+    if (!data.audioContent) {
+      throw new Error('No audio content received from Google TTS API');
+    }
+
+    // Convert base64 audio content to ArrayBuffer
+    const audioBytes = atob(data.audioContent);
+    const audioArray = new Uint8Array(audioBytes.length);
+    for (let i = 0; i < audioBytes.length; i++) {
+      audioArray[i] = audioBytes.charCodeAt(i);
+    }
+    
+    return audioArray.buffer;
+  }
+
+  private getGenderFromVoice(voiceName: string): string {
+    // Determine gender from voice name for Google TTS
+    const voiceOptions = [
+      { id: 'en-US-Neural2-A', gender: 'FEMALE' },
+      { id: 'en-US-Neural2-C', gender: 'FEMALE' },
+      { id: 'en-US-Neural2-D', gender: 'MALE' },
+      { id: 'en-US-Neural2-F', gender: 'FEMALE' }
+    ];
+    
+    const voice = voiceOptions.find(v => v.id === voiceName);
+    return voice?.gender || 'FEMALE';
+  }
+
+  private handleTTSError(error: any): TTSError {
+    if (error instanceof TTSError) {
+      return error;
+    }
+    
+    if (error.name === 'NetworkError' || error.code === 'NETWORK_ERROR') {
+      return new TTSError(
+        'Network connection failed',
+        TTSErrorCode.NETWORK_ERROR,
+        true
+      );
+    }
+    
+    if (error.message?.includes('quota') || error.message?.includes('limit') || error.message?.includes('QUOTA_EXCEEDED')) {
+      return new TTSError(
+        'API quota exceeded',
+        TTSErrorCode.QUOTA_EXCEEDED,
+        false
+      );
+    }
+
+    if (error.message?.includes('INVALID_ARGUMENT') || error.message?.includes('voice')) {
+      return new TTSError(
+        'Unsupported voice or invalid configuration',
+        TTSErrorCode.UNSUPPORTED_VOICE,
+        false
+      );
+    }
+    
+    return new TTSError(
+      `TTS service error: ${error.message}`,
+      TTSErrorCode.API_ERROR,
+      true
+    );
+  }
+}
+
+// Custom TTSError class
+export class TTSError extends Error {
+  constructor(
+    message: string,
+    public code: TTSErrorCode,
+    public retryable: boolean,
+    public details?: any
+  ) {
+    super(message);
+    this.name = 'TTSError';
+  }
+}

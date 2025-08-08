@@ -1,0 +1,50 @@
+{
+  "name": "ai-wellness-companion",
+  "version": "1.0.0",
+  "description": "Voice-activated therapeutic assistant for emotional support and companionship",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "bin": {
+    "ai-wellness-companion": "dist/main.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/main.js",
+    "dev": "ts-node src/main.ts",
+    "dev:index": "ts-node src/index.ts",
+    "test": "jest",
+    "lint": "eslint src/**/*.ts",
+    "deploy:build": "npm run build && npm prune --production",
+    "perf:analyze": "ts-node src/tools/performance-analyzer.ts",
+    "perf:benchmark": "ts-node src/tools/performance-analyzer.ts --benchmark",
+    "demo:voice": "ts-node src/demos/voice-assistant-demo.ts"
+  },
+  "keywords": [
+    "ai",
+    "wellness",
+    "companion",
+    "voice",
+    "therapy",
+    "raspberry-pi"
+  ],
+  "author": "Chaitanya Mishra",
+  "license": "Apache-2.0",
+  "devDependencies": {
+    "@types/jest": "^29.5.14",
+    "@types/node": "^20.19.9",
+    "@types/uuid": "^10.0.0",
+    "jest": "^29.7.0",
+    "ts-jest": "^29.4.0",
+    "ts-node": "^10.0.0",
+    "typescript": "^5.8.3"
+  },
+  "dependencies": {
+    "@google-cloud/speech": "^7.2.0",
+    "@picovoice/porcupine-node": "^3.0.6",
+    "@picovoice/pvrecorder-node": "^1.2.8",
+    "@types/crypto-js": "^4.2.2",
+    "crypto-js": "^4.2.0",
+    "sqlite3": "^5.1.0",
+    "uuid": "^11.1.0"
+  }
+}
